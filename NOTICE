@@ -3,9 +3,21 @@ Copyright 2026 treemiddle
 
 mods/files-tree is derived from the "files" mod shipped with the Herdr app
 (https://github.com/herdrdev/herdr-app), licensed under the Apache License, Version 2.0.
-Changes: a right-click menu (copy relative or full path, new file, new folder, rename,
-move to Trash, show in Finder, open in an editor, give the path to an agent), dragging a
-row onto a folder to move it, a filter that finds any file, and the icons it ships with.
+Changes:
+- a right-click menu: copy relative or full path, new file, new folder, rename, duplicate,
+  copy and paste, move to Trash (asking first), show in Finder, open in the default app or
+  an editor, give the path to an agent
+- dragging a row onto a folder to move it
+- a filter that finds any file under the folder
+- editing a file in place, saved with Cmd-S only if the file on disk is unchanged since it
+  was opened
+- following changes made on disk to the open file, with a Reload button when there are
+  unsaved edits
+- keeping unsaved edits while in another space
+- an IntelliJ-style tree: modules, source, test and resource roots, compact packages,
+  dimmed excluded folders and file type badges, and the icons it ships with
+- mapping file extensions to the editor's language names for highlighting
+- keeping the tree's scroll position when going back from a file
 
 mods/files-tree-menu draws that menu, after the "menu" mod shipped with the Herdr app,
 under the same license.

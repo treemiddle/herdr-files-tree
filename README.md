@@ -5,20 +5,24 @@ Herdr App's Files panel, with the file operations it leaves out. Right-click any
 | Item | What it does |
 | --- | --- |
 | Copy relative path / Copy full path | To the clipboard, for a prompt |
-| New file… / New folder… | A name field in the tree, in that folder |
-| Rename… | The row's name becomes editable (the extension isn't selected) |
+| New file… / New folder… | A name field in the tree, in that folder. A `/` in the name makes the folders on the way (`ui/Home.kt`) |
+| Rename… | The row's name becomes editable (the extension isn't selected). A name with `/` is refused |
 | Duplicate | A copy next to it, named like Finder does: `name copy.ext`, then `name copy 2.ext` |
 | Copy file / Copy folder, then Paste "*name*" here | Copies it into the folder you paste on (a file row pastes into its folder), under a free name the same way. Works across Files panels on the same machine |
 | Move to Trash | Asks first; put it back from the Trash |
-| Show in Finder / Open in default app / Open in *editor* | This computer only. Editors found in `/Applications`: Android Studio, VS Code, Cursor, Zed, IntelliJ IDEA, WebStorm, Sublime Text |
-| Give path to *agent* | Types the path into an agent's prompt in this space, without sending, for you to say what to do with it |
+| Show in Finder / Open in default app / Open in *editor* | This computer only. Editors found in `/Applications`: Android Studio, Visual Studio Code, Cursor, Zed, IntelliJ IDEA, IntelliJ IDEA CE, WebStorm, Sublime Text |
+| Give path to *agent* | Types the path into an agent's prompt in this space, without sending, for you to say what to do with it. Up to 6 agents are listed |
+
+In the menu, ↑/↓ move, Enter picks, Esc closes; Move to Trash asks in place (Enter confirms, Esc goes back).
 
 - **Move**: drag a row onto a folder (or onto a file, for its folder). An existing name there is never overwritten.
-- **Find**: type in the box above the tree. Words match file names; a word with `/` matches the path. In a Git repository, ignored files are left out. Enter opens the first match, Esc clears.
+- **Find**: type in the box above the tree. Words match file names; a word with `/` matches the path. In a Git repository, ignored files are left out. Matches are sorted shortest name first, then by path, so the best 200 of the first 5,000 matches show. Enter opens the first match, Esc clears.
 - Right-click the empty space under the tree for the root folder's menu.
 - **IntelliJ's Project view look**, from Gradle's standard layout: modules (a folder with `build.gradle[.kts]`) get a module icon; `src/*/java|kotlin` is a filled blue source root (green for test source sets), modules are bold, `src/*/res|resources|assets` a resource root; folders inside a source root are packages, and a chain of single folders shows as one row (`com.example.shop`, as Compact Middle Packages does); `build`, `.gradle` and `.kotlin` are dimmed as excluded. Files get a colored badge by type (Kotlin, Java, Gradle, XML, Python, YAML, JSON, Markdown, shell, …). A module whose `sourceSets` move these folders isn't followed.
 - On a compacted package row (`a.b.c`), Move, Duplicate, Copy and Move to Trash take the whole chain; Rename renames its last folder.
-- **Edit**: a file opened from the tree can be edited in place. ⌘S (or the Save button) writes it, only if the file on disk still holds what was opened; if something else changed it meanwhile, nothing is overwritten and your edits stay. Leaving a file with unsaved edits warns once; leaving again drops them. Switching spaces keeps them: coming back brings them back. When the file changes on disk (an agent edited it), the view follows at once if you haven't edited it; if you have, a *Changed on disk · Reload* button offers the disk version. Files on another machine and files over 400 KB stay read-only.
+- **Edit**: a file opened from the tree can be edited in place. ⌘S (or the Save button) writes it, only if the file on disk still holds what was opened; if something else changed it meanwhile, nothing is overwritten and your edits stay. Leaving a file with unsaved edits warns once; leaving again drops them. Switching spaces keeps them: coming back brings them back. When the file changes on disk (an agent edited it), the view follows at once if you haven't edited it; if you have, a *Changed on disk · Reload* button offers the disk version. Files on another machine are read-only (shown in full), and so are files over 400 KB (cut at 400 KB).
+- **Highlighting**: Herdr's editor knows languages by name, so extensions are mapped: `py` → python, `sh`/`zsh`/`bash` → bash, `xml`, `java`, `ts`/`tsx`/`jsx`/`mjs`/`mts`/`cts` → js, `toml` → yaml, `jsonc` → json, `svelte`/`vue` → html; others go by their extension. Herdr has no Kotlin grammar, so `.kt` and `.kts` stay plain.
+- **Going back** from a file keeps the tree where it was, and brings the file's row into view if it scrolled away.
 - **Another machine**: a space on another machine is listed, changed and searched there (`exec` on that machine). Finder, default app and editors are left out.
 
 ## Install
@@ -28,7 +32,7 @@ git clone https://github.com/treemiddle/herdr-files-tree ~/herdr-files-tree
 ~/herdr-files-tree/install.sh
 ```
 
-It copies `mods/files-tree` and `mods/files-tree-menu` into `~/.config/herdr-app/mods/`, checks them with `herdr-app check`, and points the Files tab of your own layouts at `files-tree` (Herdr's shipped `main`, `terminals` and `win98` are read-only, so they keep the shipped Files). Each changed layout is backed up first (`*.bak-files-tree-<time>`). `uninstall.sh` puts `files` back and moves the mods aside.
+It copies `mods/files-tree` and `mods/files-tree-menu` into `~/.config/herdr-app/mods/`, checks them with `herdr-app check` (a failed check stops it before any layout changes), and points the Files tab of your own layouts at `files-tree` (Herdr's shipped `main`, `terminals` and `win98` are read-only, so they keep the shipped Files). Each changed layout is backed up first (`*.bak-files-tree-<time>`). `uninstall.sh` puts `files` back and moves the mods aside.
 
 Reinstalling a layout (herdr-spaces-tree's `install.sh`, say) can put the shipped Files back: run `install.sh` here again.
 
@@ -45,6 +49,6 @@ Everything the shipped Files runs (`sh` to list a folder, `git rev-parse`, `git 
 
 ## Limits
 
-- A folder lists its first 500 entries and the tree 5,000 rows; the filter shows 200 matches of up to 40,000 files.
+- A folder lists its first 500 entries and the tree 5,000 rows; the filter looks through up to 40,000 files and shows the best 200 of the first 5,000 matches.
 - Moving works within one machine. Dragging from the panel into a terminal or Finder isn't supported.
 - Give path to *agent* replaces the clipboard with the path.
