@@ -48,7 +48,7 @@ export default class FilesTreeMenu extends View {
       })
       .when(Boolean(ask), (el) => el.p(10).gap(10)
         .child(div().text_color(t.foreground).child(ask.confirm))
-        .child(div().text_size(11.5).text_color(t.dim).child("You can put it back from the Trash."))
+        .child(div().text_size(11.5).text_color(t.dim).child("It moves to the Trash; nothing is deleted."))
         .child(h_flex().gap(8).justify_end().text_size(12)
           .child(button("ftm-no", "Cancel", t.raised, t.foreground, (_e, cx) => { this.asking = null; cx.notify(); }))
           .child(button("ftm-yes", "Move to Trash", t.blocked, t.solid_foreground, (_e, cx) => this.pick(ask, cx)))))

@@ -9,8 +9,8 @@ Herdr App's Files panel, with the file operations it leaves out. Right-click any
 | Rename… | The row's name becomes editable (the extension isn't selected). A name with `/` is refused |
 | Duplicate | A copy next to it, named like Finder does: `name copy.ext`, then `name copy 2.ext` |
 | Copy file / Copy folder, then Paste "*name*" here | Copies it into the folder you paste on (a file row pastes into its folder), under a free name the same way. Works across Files panels on the same machine |
-| Move to Trash | Asks first; put it back from the Trash |
-| Show in Finder / Open in default app / Open in *editor* | This computer only. Editors found in `/Applications`: Android Studio, Visual Studio Code, Cursor, Zed, IntelliJ IDEA, IntelliJ IDEA CE, WebStorm, Sublime Text |
+| Move to Trash | Asks first. With a `trash` command (macOS has `/usr/bin/trash`; `gio trash` on Linux) Put Back works; without one it is moved into `~/.Trash`, where you drag it out to get it back |
+| Show in Finder / Open in default app / Open in *editor* | macOS, this computer only. Editors found in `/Applications`: Android Studio, Visual Studio Code, Cursor, Zed, IntelliJ IDEA, IntelliJ IDEA CE, WebStorm, Sublime Text |
 | Give path to *agent* | Types the path into an agent's prompt in this space, without sending, for you to say what to do with it. Up to 6 agents are listed |
 
 In the menu, ↑/↓ move, Enter picks, Esc closes; Move to Trash asks in place (Enter confirms, Esc goes back).
@@ -22,7 +22,7 @@ In the menu, ↑/↓ move, Enter picks, Esc closes; Move to Trash asks in place 
 - On a compacted package row (`a.b.c`), Move, Duplicate, Copy and Move to Trash take the whole chain; Rename renames its last folder.
 - **Edit**: a file opened from the tree can be edited in place. ⌘S (or the Save button) writes it, only if the file on disk still holds what was opened; if something else changed it meanwhile, nothing is overwritten and your edits stay. Leaving a file with unsaved edits warns once; leaving again drops them. Switching spaces keeps them: coming back brings them back. When the file changes on disk (an agent edited it), the view follows at once if you haven't edited it; if you have, a *Changed on disk · Reload* button offers the disk version. Files on another machine are read-only (shown in full), and so are files over 400 KB (cut at 400 KB).
 - **Highlighting**: Herdr's editor knows languages by name, so extensions are mapped: `py` → python, `sh`/`zsh`/`bash` → bash, `xml`, `java`, `ts`/`tsx`/`jsx`/`mjs`/`mts`/`cts` → js, `toml` → yaml, `jsonc` → json, `svelte`/`vue` → html; others go by their extension. Herdr has no Kotlin grammar, so `.kt` and `.kts` stay plain.
-- **Cmd-click a path in a terminal** (`CheckoutViewModel.kt:58:27` in a build error, say): the right panel switches to Files and opens it there, the cursor on that line and column. Code, config and text files on this computer; anything else, or a path on another machine, goes to Herdr's own opener. Herdr adds files-tree to the layout's `link_handlers` the first time it loads.
+- **Cmd-click a path in a terminal** (`CheckoutViewModel.kt:58:27` in a build error, say): the right panel switches to Files and opens it there, the cursor on that line and column. Code, config and text files on this computer; anything else, or a path on another machine, goes to Herdr's own opener. Herdr adds files-tree to the layout's `link_handlers` the first time it loads. It needs a layout whose right panel has the ids `panel` (shown) and `panel-body` (a stack) with a `files` child holding files-tree, as Herdr's main layout and its clones do; in any other layout the click goes to Herdr's opener.
 - **Going back** from a file keeps the tree where it was, and brings the file's row into view if it scrolled away.
 - **Another machine**: a space on another machine is listed, changed and searched there (`exec` on that machine). Finder, default app and editors are left out.
 
@@ -40,14 +40,24 @@ Recorded on a small sample project.
 
 ## Install
 
+Needs macOS (tested with Herdr App 0.1.18), `python3` and `git`, and `herdr-app` on your PATH for the install check (without it `install.sh` warns and skips the check). The tree, editing and Find also work on Linux; the Finder, default app and editor items are macOS only and are left out elsewhere.
+
 ```sh
 git clone https://github.com/treemiddle/herdr-files-tree ~/herdr-files-tree
 ~/herdr-files-tree/install.sh
 ```
 
-It copies `mods/files-tree` and `mods/files-tree-menu` into `~/.config/herdr-app/mods/`, checks them with `herdr-app check` (a failed check stops it before any layout changes), and points the Files tab of your own layouts at `files-tree` (Herdr's shipped `main`, `terminals` and `win98` are read-only, so they keep the shipped Files). Each changed layout is backed up first (`*.bak-files-tree-<time>`). `uninstall.sh` puts `files` back and moves the mods aside.
+It copies `mods/files-tree` and `mods/files-tree-menu` into `~/.config/herdr-app/mods/`, checks them with `herdr-app check` (a failed check stops it before any layout changes), and points the Files tab of your own layouts at `files-tree` (Herdr's shipped `main`, `terminals` and `win98` are read-only, so they keep the shipped Files). Each changed layout is backed up first (`*.bak-files-tree-<time>`). `uninstall.sh` puts `files` back, takes files-tree out of the layout's `link_handlers`, and moves the mods aside.
 
-Reinstalling a layout (herdr-spaces-tree's `install.sh`, say) can put the shipped Files back: run `install.sh` here again.
+With no layout of your own yet, `install.sh` installs the mods, changes no layout and says so. Make one, then run `install.sh` again:
+
+```sh
+herdr-app do layout.clone '{"name":"main"}'
+```
+
+Installed from the gallery (herdr.dev/mods, which copies the two mod folders only)? Point the Files block of your own layout (`"mod": "files"` in `~/.config/herdr-app/layouts/<name>.json`) at `files-tree`, or run `install.sh`.
+
+Reinstalling another layout can put the shipped Files back: run `install.sh` here again.
 
 ## What it runs
 
@@ -56,7 +66,7 @@ Everything the shipped Files runs (`sh` to list a folder, `git rev-parse`, `git 
 - `sh -c` with `mv`, `mkdir -p`, `: >` for rename, move, new file and new folder, refusing an existing name, and `cp -R` for Duplicate and Paste
 - `trash` (macOS), else a move into `~/.Trash`, else `gio trash`, for Move to Trash
 - `git ls-files -co --exclude-standard` (else `find`, 12 folders deep, skipping `.git`, `node_modules`, `build`, `.gradle`, `.venv`, `dist`) once per folder while you type in the filter
-- `open -R`, `open`, `open -a <editor>`; at start, a check of which editors are in `/Applications`
+- `uname` at start; on macOS, `open -R`, `open`, `open -a <editor>`, and at start a check of which editors are in `/Applications`
 - `writeTextFile` when you save an edited file
 - `terminal.paste` into the chosen agent's terminal, after putting the path on the clipboard
 

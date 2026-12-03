@@ -3,6 +3,9 @@
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 app="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
+if ! command -v herdr-app >/dev/null 2>&1; then
+  echo "Warning: herdr-app isn't on PATH, so the mods weren't checked (herdr-app check)." >&2
+fi
 for m in files-tree files-tree-menu; do
   mkdir -p "$app/mods/$m"
   cp "$here/mods/$m/"* "$app/mods/$m/"

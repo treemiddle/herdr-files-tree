@@ -154,9 +154,13 @@ export default class FilesTree extends View {
     this.filter = InputState.new({ placeholder: "Find a file" });
     this.filter.on("change", (_e, cx) => { this.query = this.filter.value(); if (this.query && !this.all) this.loadAll(cx); cx.notify(); });
     this.filter.on("submit", (_e, cx) => { const first = this.matches()[0]; if (first && this.leave()) this.show(first, cx); });
-    this.editors = [];
-    exec("sh", ["-c", 'for a; do [ -d "/Applications/$a.app" ] && echo "$a"; done; exit 0', "sh", ...EDITORS]).then((r) => {
-      this.editors = r.code === 0 ? r.stdout.split("\n").filter(Boolean) : [];
+    this.editors = []; this.mac = false; // Finder, default app and editors are macOS only
+    exec("uname").then((r) => {
+      this.mac = r.code === 0 && r.stdout.trim() === "Darwin";
+      if (!this.mac) return;
+      return exec("sh", ["-c", 'for a; do [ -d "/Applications/$a.app" ] && echo "$a"; done; exit 0', "sh", ...EDITORS]).then((r) => {
+        this.editors = r.code === 0 ? r.stdout.split("\n").filter(Boolean) : [];
+      });
     }).catch(() => {});
     this.refresh(cx);
     cx.timer.every(500, cx => this.refreshIfDue(cx));
@@ -490,7 +494,7 @@ export default class FilesTree extends View {
         { label: dir ? "Copy folder" : "Copy file", run: () => { menus.clip = { full: whole, name: nameOf(top), on: this.on }; } },
         { label: "Move to Trash", danger: true, confirm: `Move "${shown}" to the Trash?`, run: (cx) => this.trash(top, cx) },
       ] : []),
-      ...(local ? [
+      ...(local && this.mac ? [
         { separator: true },
         { label: "Show in Finder", run: () => exec("open", ["-R", full]).catch(() => {}) },
         ...(dir ? [] : [{ label: "Open in default app", run: () => exec("open", [full]).catch(() => {}) }]),
