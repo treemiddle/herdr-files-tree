@@ -59,7 +59,9 @@ function location() {
   return { cwd: pane?.cwd || f?.cwd || space?.folder, on, space: space?.id };
 }
 const key = () => JSON.stringify(location());
-const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html" };
+// Herdr's editor knows languages by name, not extension. It has no Kotlin grammar, so .kt and
+// .kts stay plain (borrowing Java's colors only some lines, which reads worse than none).
+const LANG = { py: "python", sh: "bash", zsh: "bash", bash: "bash", xml: "xml", java: "java", ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html" };
 const PER_FOLDER = 500, TOTAL = 5000, MATCHES = 200, SEARCH_FILES = 40000;
 const EDITORS = ["Android Studio", "Visual Studio Code", "Cursor", "Zed", "IntelliJ IDEA", "IntelliJ IDEA CE", "WebStorm", "Sublime Text"];
 const parentOf = (path) => path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
