@@ -19,6 +19,7 @@ Changes:
 - mapping file extensions to the editor's language names for highlighting
 - keeping the tree's scroll position when going back from a file
 - opening a file path Cmd-clicked in a terminal, at its line (link.js, link_handlers)
+- previewing Markdown and HTML files rendered, following links between documents
 
 mods/files-tree-menu draws that menu, after the "menu" mod shipped with the Herdr app,
 under the same license.
