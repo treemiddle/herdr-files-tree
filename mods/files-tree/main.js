@@ -76,6 +76,8 @@ const EDITORS = ["Android Studio", "Visual Studio Code", "Cursor", "Zed", "Intel
 const parentOf = (path) => path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
 const nameOf = (path) => path.slice(path.lastIndexOf("/") + 1);
 // Files that read better rendered: Markdown as a document, HTML as a page (Herdr's view has no CSS).
+// Herdr's HTML view draws no CSS or scripts: drop them (and <head>) so their text doesn't show.
+const pageBody = (html) => html.replace(/<head[\s\S]*?<\/head>|<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>|<!--[\s\S]*?-->/gi, "");
 const docKind = (path) => /\.(md|markdown)$/i.test(path ?? "") ? "md" : /\.html?$/i.test(path ?? "") ? "html" : null;
 // `to` (absolute) relative to the folder `from`, with ../ when it lies outside.
 function relativeTo(from, to) {
@@ -341,7 +343,7 @@ export default class FilesTree extends View {
   // Opens a file; `draft` ({ text, base }) brings back unsaved edits kept while in another space.
   show(path, cx, draft, at) {
     this.code?.release(); this.code = null; this.file = path; this.fileError = null;
-    this.base = null; this.dirty = false; this.warned = null; this.stale = null; this.preview = false;
+    this.base = null; this.dirty = false; this.warned = null; this.stale = null; this.preview = false; this.doc = null;
     this.pendingDraft = draft ?? null; // kept until the editor holds it, so leaving again doesn't drop it
     if (!path || !cx) return;
     const context = this.context, root = this.root, on = this.on;
@@ -397,10 +399,40 @@ export default class FilesTree extends View {
     const code = this.code, text = this.stale ?? this.base;
     if (!code || text === null) return;
     const at = code.selected_range();
-    this.base = text; this.stale = null; this.dirty = false; this.warned = null;
+    this.base = text; this.stale = null; this.dirty = false; this.warned = null; this.doc = null;
     code.set_value(text);
     const n = Math.min(at.start, text.length);
     try { code.set_selected_range({ start: n, end: n }); } catch {}
+  }
+
+  // The open Markdown or HTML file, rendered. Built once per text: the editor can't change it
+  // while the preview shows, and a change on disk (reloadFile) clears it.
+  docView() {
+    const text = this.code.value(), kind = docKind(this.file);
+    if (this.doc?.text !== text) this.doc = { text, body: kind === "html" ? pageBody(text) : text };
+    const view = kind === "md" ? TextView.markdown(`files-md-${this.file}`, this.doc.body) : TextView.html(`files-html-${this.file}`, this.doc.body);
+    return view.selectable(true).on_link_click((url, cx) => this.openLink(url, cx));
+  }
+
+  // A link in a preview: web and mail links go to the browser; a relative path opens here.
+  openLink(url, cx) {
+    if (/^(https?|mailto):/i.test(url)) {
+      if (!this.on) exec(this.mac ? "open" : "xdg-open", [url]).catch(() => {});
+      return;
+    }
+    const path = decodeURIComponent(url.replace(/^file:\/\//, "").replace(/[#?].*$/, ""));
+    if (!path) return;
+    let target = relativeTo(this.root, path);
+    if (!path.startsWith("/")) {
+      const out = [];
+      for (const part of `${parentOf(this.file)}/${path}`.split("/")) {
+        if (part === "..") { if (out.length && out[out.length - 1] !== "..") out.pop(); else out.push(".."); }
+        else if (part && part !== ".") out.push(part);
+      }
+      target = out.join("/");
+    }
+    // Keep reading: a linked document opens rendered too.
+    if (this.leave()) { this.show(target, cx); this.preview = Boolean(docKind(target)); cx.notify(); }
   }
 
   // Puts the cursor on a 1-based line (and column), which scrolls it into view.
@@ -721,7 +753,7 @@ export default class FilesTree extends View {
             .on_click(() => { exec("open", [`${this.root}/${this.file}`]).catch(() => {}); }).child("Browser")))
           .child(div().id("files-preview").flex_none().px(8).h(24).rounded(6).items_center().flex().cursor_pointer()
             .border_1().border_color(this.preview ? t.accent : t.border).text_color(this.preview ? t.accent : t.foreground).text_size(12).hover((s) => s.bg(t.hover))
-            .on_click((_e, cx) => { this.preview = !this.preview; cx.notify(); }).child(this.preview ? "Source" : "Preview")))
+            .on_click((_e, cx) => { this.preview = !this.preview; this.doc = null; cx.notify(); }).child(this.preview ? "Source" : "Preview")))
         .when(this.stale !== null && this.stale !== undefined, el => el.child(div().id("files-reload").flex_none().px(8).h(24).rounded(6).items_center().flex().cursor_pointer()
           .border_1().border_color(t.blocked).text_color(t.blocked).text_size(12).hover((s) => s.bg(t.hover))
           .on_click((_e, cx) => { this.reloadFile(); cx.notify(); }).child("Changed on disk · Reload")))
@@ -739,8 +771,7 @@ export default class FilesTree extends View {
           .when(!searching && (Boolean(this.error) || !this.entries.get("")?.length), el => el.child(div().p(8).text_size(12).text_color(t.dim).child(this.error || (this.loading ? "Loading files…" : this.root ? "No files" : "No folder"))))
           .when(!searching && this.limited, el => el.child(div().p(8).text_size(11).text_color(t.dim).child("File list limited to 500 entries per folder and 5,000 total")))))
       .when(Boolean(this.file), el => el.child(this.code && this.preview
-        ? div().id(`files-doc-${this.file}`).flex_1().min_h(0).overflow_y_scrollbar().px(18).py(14).text_size(14)
-            .child((docKind(this.file) === "md" ? TextView.markdown(`files-md-${this.file}`, this.code.value()) : TextView.html(`files-html-${this.file}`, this.code.value())).selectable(true))
+        ? div().id(`files-doc-${this.file}`).flex_1().min_h(0).overflow_y_scrollbar().px(18).py(14).text_size(14).child(this.docView())
         : this.code
         ? Editor.new(this.code).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0)
         : div().p(12).text_color(t.dim).child(this.fileError || "Loading file…")));
