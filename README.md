@@ -25,6 +25,17 @@ In the menu, ↑/↓ move, Enter picks, Esc closes; Move to Trash asks in place 
 - **Going back** from a file keeps the tree where it was, and brings the file's row into view if it scrolled away.
 - **Another machine**: a space on another machine is listed, changed and searched there (`exec` on that machine). Finder, default app and editors are left out.
 
+## See it
+
+Recorded on a small sample project.
+
+| | |
+| --- | --- |
+| **IntelliJ-style tree**: modules, source and test roots, compact packages, excluded folders, file badges, Git marks<br>![Tree](docs/media/tree.png) | **Rename from the right-click menu**: the name is selected without its extension<br>![Rename](docs/media/rename.gif) |
+| **Drag a row onto a folder to move it**<br>![Drag to move](docs/media/drag.gif) | **Duplicate, then Copy file and Paste into another folder**<br>![Duplicate, copy and paste](docs/media/copy.gif) |
+| **Edit in place, ⌘S saves**<br>![Edit and save](docs/media/edit.gif) | **Find a file by name**<br>![Filter](docs/media/filter.gif) |
+| **Changed on disk while you edit**: nothing is overwritten; Reload takes the disk version<br>![Changed on disk](docs/media/changed-on-disk.png) | **Highlighting by language name** (Python here)<br>![Colors](docs/media/colors.png) |
+
 ## Install
 
 ```sh
