@@ -245,6 +245,7 @@ export default class FilesTree extends View {
           if (!this.current(context)) return;
           await this.loadFolder(path, context).catch((e) => { if (!path) throw e; this.folders.delete(path); });
         }
+        cx.notify(); // show the new listing now; Git's marks follow
         const top = await exec("git", ["rev-parse", "--show-toplevel", "--show-prefix"], { cwd, on }).catch(() => null);
         if (!this.current(context)) return;
         const marks = {};
