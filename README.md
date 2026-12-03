@@ -1,0 +1,44 @@
+# files-tree
+
+Herdr App's Files panel, with the file operations it leaves out. Right-click any row:
+
+| Item | What it does |
+| --- | --- |
+| Copy relative path / Copy full path | To the clipboard, for a prompt |
+| New file… / New folder… | A name field in the tree, in that folder |
+| Rename… | The row's name becomes editable (the extension isn't selected) |
+| Move to Trash | Asks first; put it back from the Trash |
+| Show in Finder / Open in default app / Open in *editor* | This computer only. Editors found in `/Applications`: Android Studio, VS Code, Cursor, Zed, IntelliJ IDEA, WebStorm, Sublime Text |
+| Give path to *agent* | Types the path into an agent's prompt in this space, without sending, for you to say what to do with it |
+
+- **Move**: drag a row onto a folder (or onto a file, for its folder). An existing name there is never overwritten.
+- **Find**: type in the box above the tree. Words match file names; a word with `/` matches the path. In a Git repository, ignored files are left out. Enter opens the first match, Esc clears.
+- Right-click the empty space under the tree for the root folder's menu.
+- **Another machine**: a space on another machine is listed, changed and searched there (`exec` on that machine). Finder, default app and editors are left out.
+
+## Install
+
+```sh
+git clone https://github.com/treemiddle/herdr-files-tree ~/herdr-files-tree
+~/herdr-files-tree/install.sh
+```
+
+It copies `mods/files-tree` and `mods/files-tree-menu` into `~/.config/herdr-app/mods/`, checks them with `herdr-app check`, and points the Files tab of your own layouts at `files-tree` (Herdr's shipped `main`, `terminals` and `win98` are read-only, so they keep the shipped Files). Each changed layout is backed up first (`*.bak-files-tree-<time>`). `uninstall.sh` puts `files` back and moves the mods aside.
+
+Reinstalling a layout (herdr-spaces-tree's `install.sh`, say) can put the shipped Files back: run `install.sh` here again.
+
+## What it runs
+
+Everything the shipped Files runs (`sh` to list a folder, `git rev-parse`, `git status --porcelain=v1`, `watchFolder`), plus, only when you ask:
+
+- `sh -c` with `mv`, `mkdir -p`, `: >` for rename, move, new file and new folder, refusing an existing name
+- `trash` (macOS), else a move into `~/.Trash`, else `gio trash`, for Move to Trash
+- `git ls-files -co --exclude-standard` (else `find`, 12 folders deep, skipping `.git`, `node_modules`, `build`, `.gradle`, `.venv`, `dist`) once per folder while you type in the filter
+- `open -R`, `open`, `open -a <editor>`; at start, a check of which editors are in `/Applications`
+- `terminal.paste` into the chosen agent's terminal, after putting the path on the clipboard
+
+## Limits
+
+- A folder lists its first 500 entries and the tree 5,000 rows; the filter shows 200 matches of up to 40,000 files.
+- Moving works within one machine. Dragging from the panel into a terminal or Finder isn't supported.
+- Give path to *agent* replaces the clipboard with the path.
