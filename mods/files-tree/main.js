@@ -81,14 +81,16 @@ async function directory(path, on, packages) {
 // resource roots, packages inside source roots, modules, and excluded build output.
 const SOURCE = /(?:^|\/)src\/([^/]+)\/(java|kotlin|res|resources|assets)(\/.*)?$/;
 const inSource = (path) => { const m = path.match(SOURCE); return Boolean(m) && (m[2] === "java" || m[2] === "kotlin"); };
+// IntelliJ's source and test root colors; the theme's ANSI blue and green are too pale for this.
+const SOURCE_BLUE = "#4C8DF6", TEST_GREEN = "#5FB865";
 const EXCLUDED = new Set(["build", ".gradle", ".kotlin"]);
 function folderLook(path, entry, t) {
   const m = path.match(SOURCE), test = Boolean(m) && /test/i.test(m[1]);
   const code = Boolean(m) && (m[2] === "java" || m[2] === "kotlin");
-  if (m && !m[3]) return code ? { icon: "folder", color: test ? t.ansi2 : t.ansi4 } : { icon: "folder-resources", color: test ? t.ansi2 : t.ansi3 };
+  if (m && !m[3]) return code ? { icon: "folder-source", color: test ? TEST_GREEN : SOURCE_BLUE } : { icon: "folder-resources", color: test ? TEST_GREEN : t.ansi3 };
   if (code) return { icon: "folder-package", color: t.muted };
   if (!m && EXCLUDED.has(entry.name)) return { icon: "folder-excluded", color: t.blocked, dim: true };
-  if (entry.module) return { icon: "folder-module", color: t.ansi4, bold: true };
+  if (entry.module) return { icon: "folder-module", color: SOURCE_BLUE, bold: true };
   return { icon: "folder", color: t.muted };
 }
 const BADGES = {
@@ -591,7 +593,7 @@ export default class FilesTree extends View {
       .on_click((_e, cx) => { if (Date.now() - (this.dropped ?? 0) < 300) return; entry.dir ? this.toggle(path, cx) : this.leave() && this.show(path, cx); })
       .child(entry.dir ? svg(`mods/files-tree/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
       .child(look ? svg(`mods/files-tree/${look.icon}.svg`).size(14).flex_none().text_color(look.color) : fileIcon(entry.name, t))
-      .child(div().flex_1().min_w(0).truncate().when(Boolean(look?.bold), el => el.font_semibold()).when(Boolean(look?.dim), el => el.text_color(t.dim))
+      .child(div().flex_1().min_w(0).truncate().when(Boolean(look?.bold), el => el.font_weight(700)).when(Boolean(look?.dim), el => el.text_color(t.dim))
         .child(entry.chain ? [entry.name, ...entry.chain.split("/")].join(".") : entry.name))
       .when(Boolean(mark), el => el.child(div().text_size(11).text_color(mark === "A" ? t.ansi2 : mark === "D" || mark === "U" ? t.ansi1 : t.blocked).child(mark)));
   }
