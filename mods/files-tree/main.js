@@ -3,7 +3,7 @@
 // hand the path to an agent), drag a row onto a folder to move it, and a filter that finds
 // any file. Another machine's folder works the same, run there, without Finder or editors.
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, Editor, EditorState, InputState, Input } from "gpui-base";
+import { v_flex, h_flex, Editor, EditorState, InputState, Input, ScrollHandle } from "gpui-base";
 import { spaces, panes, focused, agents, exec, readTextFile, writeTextFile, watchFolder, theme, settings, window, run, openOverlay, notify } from "herdr";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
@@ -130,6 +130,7 @@ const OPS = {
 export default class FilesTree extends View {
   init(_props, cx) {
     this.saved = new Map();
+    this.scroll = ScrollHandle.new(); // the tree keeps its place while a file is open
     this.entries = new Map(); this.folders = new Set(); this.pending = new Set(); this.marks = {};
     this.edit = null; // { mode: "rename" | "file" | "folder", path, parent, input }
     this.drag = null; this.dropOn = null; // a row held down, and the folder it is over
@@ -600,6 +601,23 @@ export default class FilesTree extends View {
       .when(Boolean(mark), el => el.child(div().text_size(11).text_color(mark === "A" ? t.ansi2 : mark === "D" || mark === "U" ? t.ansi1 : t.blocked).child(mark)));
   }
 
+  // Brings the row of a file just closed into view, if the tree lost its place.
+  reveal(path) {
+    if (!path || this.query.trim()) return;
+    const at = this.order().indexOf(path);
+    if (at >= 0) this.scroll.scroll_to_item(at);
+  }
+
+  // The paths of the tree's rows, in the order rows() draws them.
+  order(prefix = "", out = []) {
+    for (const entry of this.entries.get(prefix) ?? []) {
+      const base = prefix ? `${prefix}/${entry.name}` : entry.name, path = entry.chain ? `${base}/${entry.chain}` : base;
+      out.push(path);
+      if (entry.dir && this.folders.has(path)) this.order(path, out);
+    }
+    return out;
+  }
+
   rows(prefix, depth, out, t) {
     if (out.length >= TOTAL || depth > 40) return out;
     if (this.edit && this.edit.mode !== "rename" && this.edit.path === prefix) out.push(this.editRow(t, depth));
@@ -637,7 +655,7 @@ export default class FilesTree extends View {
     return v_flex().id("files-tree").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
       .on_key_down((e, cx) => { if (this.file && e.key === "s" && e.modifiers.platform && !e.modifiers.shift) { this.save(cx); cx.stop_propagation(); } })
       .child(h_flex().h(42).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
-        .when(Boolean(this.file), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => { if (this.leave()) this.show(null); cx.notify(); }).child("←")))
+        .when(Boolean(this.file), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => { const back = this.file; if (this.leave()) { this.show(null); this.reveal(back); } cx.notify(); }).child("←")))
         .child(div().font_semibold().child("Files"))
         .child(div().flex_1().min_w(0).truncate().text_right().text_size(12).text_color(t.dim).child(this.file ?? this.root?.split(/[\\/]/).pop() ?? ""))
         .when(this.stale !== null && this.stale !== undefined, el => el.child(div().id("files-reload").flex_none().px(8).h(24).rounded(6).items_center().flex().cursor_pointer()
@@ -650,7 +668,7 @@ export default class FilesTree extends View {
         .child(h_flex().id("files-tree-filter").flex_none().px(8).pt(8).pb(2).gap(6).items_center()
           .on_key_down((e, cx) => { if (e.key === "escape" && this.query) { this.filter.set_value(""); this.query = ""; cx.stop_propagation(); cx.notify(); } })
           .child(Input.new(this.filter).flex_1().h(28).px(8).rounded(7).border_1().border_color(t.input).bg(t.background).text_size(12.5).text_color(t.foreground)))
-        .child(v_flex().id("files-tree-list").flex_1().min_h(0).overflow_y_scrollbar().p(6)
+        .child(v_flex().id("files-tree-list").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).p(6)
           .on_mouse_down("right", (_e, cx) => this.openMenu("", true, cx))
           .on_mouse_up("left", (_e, cx) => { if (this.drag) { this.drag = null; this.dropOn = null; cx.notify(); } })
           .children(searching ? this.matchRows(t) : this.rows("", 0, [], t))
