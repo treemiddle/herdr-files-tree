@@ -1,1 +1,10 @@
-{ "place": "none", "title": "Files" }
+{
+  "place": "none",
+  "title": "Files",
+  "link_handlers": [
+    {
+      "kind": "file",
+      "pattern": "(?i)\\.(kt|kts|java|gradle|xml|json|ya?ml|md|txt|py|sh|zsh|js|mjs|ts|tsx|jsx|toml|properties|pro|swift|go|rs|c|h|cpp|css|html|sql|csv|log)$"
+    }
+  ]
+}

@@ -10,6 +10,15 @@ import { spaces, panes, focused, agents, exec, readTextFile, writeTextFile, watc
 const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
 // What the menu overlay (files-tree-menu, another copy) shows and runs.
 const menus = globalThis[Symbol.for("files-tree.menu.v1")] ??= { open: null };
+// A path Cmd-clicked in a terminal: link.js leaves it in the storage it shares with this panel.
+function takeLink() {
+  try {
+    const raw = localStorage.getItem("files-tree.link");
+    if (!raw) return null;
+    localStorage.removeItem("files-tree.link");
+    return JSON.parse(raw);
+  } catch { return null; }
+}
 
 async function repoStatus(root, on, { after, visiting, urgent, allowInactive }, cx, current) {
   const repo = JSON.stringify([on, root]), now = Date.now();
@@ -66,6 +75,13 @@ const PER_FOLDER = 500, TOTAL = 5000, MATCHES = 200, SCAN_MATCHES = 5000, SEARCH
 const EDITORS = ["Android Studio", "Visual Studio Code", "Cursor", "Zed", "IntelliJ IDEA", "IntelliJ IDEA CE", "WebStorm", "Sublime Text"];
 const parentOf = (path) => path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
 const nameOf = (path) => path.slice(path.lastIndexOf("/") + 1);
+// `to` (absolute) relative to the folder `from`, with ../ when it lies outside.
+function relativeTo(from, to) {
+  const a = from.split("/").filter(Boolean), b = to.split("/").filter(Boolean);
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i++;
+  return [...Array(a.length - i).fill(".."), ...b.slice(i)].join("/");
+}
 
 // One folder's entries. A folder says whether it is a Gradle module (build.gradle[.kts]) and,
 // with `packages` (inside a source root), the single-folder chain under it ("example/shop"),
@@ -146,6 +162,8 @@ export default class FilesTree extends View {
     cx.timer.every(500, cx => this.refreshIfDue(cx));
     // A menu item chosen in the overlay runs here, with this panel's cx.
     cx.timer.every(60, cx => {
+      const link = this.context?.cwd && !this.on ? takeLink() : null;
+      if (link && Date.now() - link.at < 5000 && this.leave()) { this.show(relativeTo(this.root, link.path), cx, null, link); cx.notify(); }
       const item = menus.chosen;
       if (!item || menus.open?.owner !== this) return;
       menus.chosen = null; menus.open = null;
@@ -315,7 +333,7 @@ export default class FilesTree extends View {
   }
 
   // Opens a file; `draft` ({ text, base }) brings back unsaved edits kept while in another space.
-  show(path, cx, draft) {
+  show(path, cx, draft, at) {
     this.code?.release(); this.code = null; this.file = path; this.fileError = null;
     this.base = null; this.dirty = false; this.warned = null; this.stale = null;
     this.pendingDraft = draft ?? null; // kept until the editor holds it, so leaving again doesn't drop it
@@ -333,6 +351,7 @@ export default class FilesTree extends View {
           value: text.length > 400000 ? text.slice(0, 400000) + "\n… (file truncated)" : draft && editable ? draft.text : text,
           syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6 } });
         this.code = code; this.pendingDraft = null;
+        if (at?.line) this.goTo(code, at.line, at.column);
         if (editable) {
           this.base = draft ? draft.base : text;
           this.dirty = Boolean(draft) && draft.text !== draft.base;
@@ -376,6 +395,16 @@ export default class FilesTree extends View {
     code.set_value(text);
     const n = Math.min(at.start, text.length);
     try { code.set_selected_range({ start: n, end: n }); } catch {}
+  }
+
+  // Puts the cursor on a 1-based line (and column), which scrolls it into view.
+  goTo(code, line, column) {
+    const text = code.value();
+    let at = 0;
+    for (let n = 1; n < line; n++) { const i = text.indexOf("\n", at); if (i < 0) break; at = i + 1; }
+    const end = text.indexOf("\n", at);
+    at = Math.min(at + Math.max(0, (column ?? 1) - 1), end < 0 ? text.length : end);
+    code.set_selected_range({ start: at, end: at });
   }
 
   // Writes the edited file only if it still holds what was opened (or last saved).
