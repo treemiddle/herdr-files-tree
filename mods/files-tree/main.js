@@ -85,7 +85,7 @@ const OPS = {
   move: '[ -e "$2" ] && exit 3; mv -- "$1" "$2"',
   file: '[ -e "$1" ] && exit 3; mkdir -p -- "$(dirname -- "$1")" && : > "$1"',
   folder: '[ -e "$1" ] && exit 3; mkdir -p -- "$1"',
-  trash: 'if command -v trash >/dev/null 2>&1; then trash -- "$1"; elif [ -d "$HOME/.Trash" ]; then n=$(basename -- "$1"); d="$HOME/.Trash/$n"; [ -e "$d" ] && d="$HOME/.Trash/$n $(date +%H.%M.%S)"; mv -- "$1" "$d"; elif command -v gio >/dev/null 2>&1; then gio trash -- "$1"; else echo "No Trash here" >&2; exit 4; fi',
+  trash: 'if command -v trash >/dev/null 2>&1; then trash "$1"; elif [ -d "$HOME/.Trash" ]; then n=$(basename -- "$1"); d="$HOME/.Trash/$n"; [ -e "$d" ] && d="$HOME/.Trash/$n $(date +%H.%M.%S)"; mv -- "$1" "$d"; elif command -v gio >/dev/null 2>&1; then gio trash -- "$1"; else echo "No Trash here" >&2; exit 4; fi',
 };
 
 export default class FilesTree extends View {
@@ -390,7 +390,7 @@ export default class FilesTree extends View {
     if (name.includes("/") && edit.mode === "rename") return this.say("A name can't hold /");
     const target = edit.parent ? `${edit.parent}/${name}` : name;
     const args = edit.mode === "rename" ? [`${this.root}/${edit.path}`, `${this.root}/${target}`] : [`${this.root}/${target}`];
-    this.op(edit.mode, args, cx, () => {
+    this.op(edit.mode, args, cx, (cx) => {
       if (edit.mode === "rename") this.renamed(edit.path, target);
       if (edit.mode === "file") this.show(target, cx);
       if (edit.mode === "folder") this.openFolder(target, cx);
@@ -416,7 +416,7 @@ export default class FilesTree extends View {
   move(from, toFolder, cx) {
     const target = toFolder ? `${toFolder}/${nameOf(from)}` : nameOf(from);
     if (target === from || toFolder === from || toFolder.startsWith(from + "/")) return;
-    this.op("move", [`${this.root}/${from}`, `${this.root}/${target}`], cx, () => {
+    this.op("move", [`${this.root}/${from}`, `${this.root}/${target}`], cx, (cx) => {
       this.renamed(from, target);
       this.openFolder(toFolder, cx);
     });
@@ -429,7 +429,7 @@ export default class FilesTree extends View {
         const r = await exec("sh", ["-c", OPS[kind], "sh", ...args], { on: context.on, timeout: 30000 });
         if (r.code === 3) this.say(`"${nameOf(args[args.length - 1])}" already exists there`);
         else if (r.code !== 0) this.say(r.stderr.trim() || "That didn't work");
-        else if (this.context === context) after?.();
+        else if (this.context === context) after?.(cx);
       } catch (e) { this.say(String(e)); }
       this.reload(cx);
       cx.notify();
