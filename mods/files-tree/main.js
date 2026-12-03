@@ -118,8 +118,8 @@ else find . -maxdepth 12 \\( -name .git -o -name node_modules -o -name build -o 
 
 // File operations, run with sh on the folder's machine. Exit 3: the target already exists.
 const OPS = {
-  rename: '[ -e "$2" ] && exit 3; mv -- "$1" "$2"',
-  move: '[ -e "$2" ] && exit 3; mv -- "$1" "$2"',
+  rename: '[ -e "$2" ] && [ ! "$1" -ef "$2" ] && exit 3; mv -- "$1" "$2"',
+  move: '[ -e "$2" ] && [ ! "$1" -ef "$2" ] && exit 3; mv -- "$1" "$2"',
   file: '[ -e "$1" ] && exit 3; mkdir -p -- "$(dirname -- "$1")" && : > "$1"',
   folder: '[ -e "$1" ] && exit 3; mkdir -p -- "$1"',
   // Copies $1 into folder $2 under its own name, or "name copy.ext", "name copy 2.ext", … if taken.
@@ -177,7 +177,7 @@ export default class FilesTree extends View {
           const paths = await watch.pending;
           if (paths.length && context.watch === watch && this.current(context)) {
             context.dirtyAt = Date.now() + 1;
-            this.all = null;
+            this.allStale(cx);
             this.checkFile(cx);
             this.refreshIfDue(cx);
           }
@@ -206,7 +206,7 @@ export default class FilesTree extends View {
     const visiting = next !== this.context?.key;
     if (visiting) {
       if (this.context) {
-        const draft = this.dirty ? { text: this.code.value(), base: this.base } : null;
+        const draft = this.dirty ? { text: this.code.value(), base: this.base } : this.code ? null : this.pendingDraft;
         this.saved.set(this.context.key, { folders: this.folders, file: this.file, draft });
         this.context.watch?.pending?.cancel();
       }
@@ -214,6 +214,7 @@ export default class FilesTree extends View {
       this.context = { key: next, cwd, on, dirtyAt: 0 }; this.root = cwd; this.on = on; this.entries = new Map(); this.folders = new Set(saved?.folders);
       this.pending = new Set(); this.marks = {}; this.show(null); this.error = null; this.limited = false;
       this.loading = false; this.all = null; this.cancelEdit();
+      if (this.query.trim()) this.loadAll(cx);
       if (saved?.file) this.show(saved.file, cx, saved.draft);
     }
     const context = this.context;
@@ -244,12 +245,12 @@ export default class FilesTree extends View {
           if (!this.current(context)) return;
           await this.loadFolder(path, context).catch((e) => { if (!path) throw e; this.folders.delete(path); });
         }
-        const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd, on }).catch(() => null);
+        const top = await exec("git", ["rev-parse", "--show-toplevel", "--show-prefix"], { cwd, on }).catch(() => null);
         if (!this.current(context)) return;
         const marks = {};
         let covered = dirtyAtListing;
         if (top?.code === 0) {
-          const root = top.stdout.trim();
+          const [root, prefix = ""] = top.stdout.split("\n");
           const scan = await repoStatus(root, on, request, cx, () => this.context === context);
           if (!scan || !this.current(context)) return;
           const { status, started, pollAt, watchAt } = scan;
@@ -259,8 +260,10 @@ export default class FilesTree extends View {
           covered = Math.min(dirtyAtListing, started);
           if (request.urgent && request.after > started) context.catchUp = true;
           if (status?.code === 0) for (const entry of status.stdout.split("\0").filter(Boolean).slice(0, TOTAL)) {
-            const xy = entry.slice(0, 2);
-            marks[`${root}/${entry.slice(3)}`] = xy === "??" || xy.includes("A") ? "A" : xy.includes("U") ? "U" : xy.includes("D") ? "D" : "M";
+            const xy = entry.slice(0, 2), rel = entry.slice(3);
+            // Keyed under the panel's folder (not Git's real path), so a folder reached through a symlink still matches.
+            if (!rel.startsWith(prefix)) continue;
+            marks[`${cwd}/${rel.slice(prefix.length)}`] = xy === "??" || xy.includes("A") ? "A" : xy.includes("U") ? "U" : xy.includes("D") ? "D" : "M";
           }
         } else {
           context.watchAt = Date.now();
@@ -281,8 +284,7 @@ export default class FilesTree extends View {
   reload(cx) {
     if (!this.context) return;
     this.context.catchUp = true;
-    this.all = null;
-    if (this.query) this.loadAll(cx);
+    this.allStale(cx);
     if (this.loading) { this.context.dirtyAt = Date.now() + 1; return; }
     this.refresh(cx);
   }
@@ -315,6 +317,7 @@ export default class FilesTree extends View {
   show(path, cx, draft) {
     this.code?.release(); this.code = null; this.file = path; this.fileError = null;
     this.base = null; this.dirty = false; this.warned = null; this.stale = null;
+    this.pendingDraft = draft ?? null; // kept until the editor holds it, so leaving again doesn't drop it
     if (!path || !cx) return;
     const context = this.context, root = this.root, on = this.on;
     cx.spawn(async cx => {
@@ -323,12 +326,12 @@ export default class FilesTree extends View {
         if (this.file !== path || !this.current(context)) return;
         if (text === null) { this.fileError = "This file is no longer available"; return; }
         if (text.includes("\0")) { this.fileError = "Binary file · no text preview"; return; }
-        const t = theme(), ext = path.includes(".") ? path.split(".").pop() : "txt";
+        const t = theme(), name = nameOf(path), ext = name.includes(".") ? name.split(".").pop() : "txt";
         const editable = !on && text.length <= 400000;
         const code = EditorState.new({ language: LANG[ext] ?? ext, readonly: !editable,
           value: !editable ? text.slice(0, 400000) + "\n… (file truncated)" : draft ? draft.text : text,
           syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6 } });
-        this.code = code;
+        this.code = code; this.pendingDraft = null;
         if (editable) {
           this.base = draft ? draft.base : text;
           this.dirty = Boolean(draft) && draft.text !== draft.base;
@@ -399,9 +402,16 @@ export default class FilesTree extends View {
   }
 
   // --- the filter ------------------------------------------------------------
+  // The file list is out of date: read it again now while the filter is in use, else on next use.
+  allStale(cx) {
+    if (this.query.trim()) this.loadAll(cx);
+    else this.all = null;
+  }
+
   loadAll(cx) {
     const context = this.context;
-    if (!context?.cwd || this.allLoading) return;
+    if (this.allLoading) { this.allAgain = true; return; }
+    if (!context?.cwd) return;
     this.allLoading = true;
     cx.spawn(async cx => {
       try {
@@ -409,7 +419,11 @@ export default class FilesTree extends View {
         if (this.context !== context) return;
         this.all = r.stdout.split("\0").filter(Boolean).slice(0, SEARCH_FILES).map((p) => p.replace(/^\.\//, ""));
       } catch { this.all = []; }
-      finally { this.allLoading = false; cx.notify(); }
+      finally {
+        this.allLoading = false;
+        if (this.allAgain) { this.allAgain = false; this.loadAll(cx); }
+        cx.notify();
+      }
     });
   }
 
@@ -426,8 +440,11 @@ export default class FilesTree extends View {
   }
 
   // --- the right-click menu ----------------------------------------------------
-  openMenu(path, dir, cx) {
+  // `top` is where a compacted package row starts (its first folder); moving, copying and
+  // trashing take the whole chain from there, as the row shows it.
+  openMenu(path, dir, cx, top = path) {
     const full = path ? `${this.root}/${path}` : this.root, local = !this.on, name = path ? nameOf(path) : nameOf(this.root);
+    const whole = `${this.root}/${top}`, shown = top === path ? name : path.slice(parentOf(top).length).replace(/^\//, "").split("/").join(".");
     const folder = dir ? path : parentOf(path);
     const items = [
       ...(path ? [{ label: "Copy relative path", run: (cx) => cx.write_to_clipboard(path) }] : []),
@@ -438,9 +455,9 @@ export default class FilesTree extends View {
       ...(menus.clip && menus.clip.on === this.on ? [{ label: `Paste "${menus.clip.name}" here`, run: (cx) => this.copyInto(menus.clip.full, folder, cx) }] : []),
       ...(path ? [
         { label: "Rename…", run: (cx) => this.startEdit("rename", path, cx) },
-        { label: "Duplicate", run: (cx) => this.copyInto(full, parentOf(path), cx) },
-        { label: dir ? "Copy folder" : "Copy file", run: () => { menus.clip = { full, name, on: this.on }; } },
-        { label: "Move to Trash", danger: true, confirm: `Move "${name}" to the Trash?`, run: (cx) => this.trash(path, cx) },
+        { label: "Duplicate", run: (cx) => this.copyInto(whole, parentOf(top), cx) },
+        { label: dir ? "Copy folder" : "Copy file", run: () => { menus.clip = { full: whole, name: nameOf(top), on: this.on }; } },
+        { label: "Move to Trash", danger: true, confirm: `Move "${shown}" to the Trash?`, run: (cx) => this.trash(top, cx) },
       ] : []),
       ...(local ? [
         { separator: true },
@@ -568,16 +585,16 @@ export default class FilesTree extends View {
       .child(Input.new(this.edit.input).flex_1().h(24).px(6).rounded(6).border_1().border_color(t.accent).bg(t.background).text_size(12.5).text_color(t.foreground));
   }
 
-  row(t, path, entry, depth, open) {
+  row(t, path, entry, depth, open, top = path) {
     const mark = this.marks[`${this.root}/${path}`];
     if (this.edit?.mode === "rename" && this.edit.path === path) return this.editRow(t, depth);
     const isDrop = this.dropOn === path, look = entry.dir ? folderLook(path, entry, t) : null;
     return h_flex().id(`file-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(7).cursor_pointer()
       .hover(s => s.bg(t.hover))
       .when(isDrop, el => el.bg(t.hover).border_1().border_color(t.accent))
-      .when(this.drag?.path === path && this.drag.moved, el => el.opacity(0.5))
-      .on_mouse_down("left", (e) => { this.drag = { path, x: e.position?.x ?? 0, y: e.position?.y ?? 0, moved: false }; })
-      .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.openMenu(path, entry.dir, cx); })
+      .when(this.drag?.path === top && this.drag.moved, el => el.opacity(0.5))
+      .on_mouse_down("left", (e) => { this.drag = { path: top, x: e.position?.x ?? 0, y: e.position?.y ?? 0, moved: false }; })
+      .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.openMenu(path, entry.dir, cx, top); })
       .on_mouse_move((e, cx) => {
         if (!this.drag) return;
         if (e.pressed_button !== "left") { this.drag = null; this.dropOn = null; cx.notify(); return; }
@@ -625,7 +642,7 @@ export default class FilesTree extends View {
       if (out.length >= TOTAL) break;
       const base = prefix ? `${prefix}/${entry.name}` : entry.name;
       const path = entry.chain ? `${base}/${entry.chain}` : base, open = this.folders.has(path);
-      out.push(this.row(t, path, entry, depth, open));
+      out.push(this.row(t, path, entry, depth, open, base));
       if (entry.dir && open) this.rows(path, depth + 1, out, t);
     }
     return out;
