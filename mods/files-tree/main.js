@@ -62,7 +62,7 @@ const key = () => JSON.stringify(location());
 // Herdr's editor knows languages by name, not extension. It has no Kotlin grammar, so .kt and
 // .kts stay plain (borrowing Java's colors only some lines, which reads worse than none).
 const LANG = { py: "python", sh: "bash", zsh: "bash", bash: "bash", xml: "xml", java: "java", ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html" };
-const PER_FOLDER = 500, TOTAL = 5000, MATCHES = 200, SEARCH_FILES = 40000;
+const PER_FOLDER = 500, TOTAL = 5000, MATCHES = 200, SCAN_MATCHES = 5000, SEARCH_FILES = 40000;
 const EDITORS = ["Android Studio", "Visual Studio Code", "Cursor", "Zed", "IntelliJ IDEA", "IntelliJ IDEA CE", "WebStorm", "Sublime Text"];
 const parentOf = (path) => path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
 const nameOf = (path) => path.slice(path.lastIndexOf("/") + 1);
@@ -329,7 +329,7 @@ export default class FilesTree extends View {
         const t = theme(), name = nameOf(path), ext = name.includes(".") ? name.split(".").pop() : "txt";
         const editable = !on && text.length <= 400000;
         const code = EditorState.new({ language: LANG[ext] ?? ext, readonly: !editable,
-          value: !editable ? text.slice(0, 400000) + "\n… (file truncated)" : draft ? draft.text : text,
+          value: text.length > 400000 ? text.slice(0, 400000) + "\n… (file truncated)" : draft && editable ? draft.text : text,
           syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6 } });
         this.code = code; this.pendingDraft = null;
         if (editable) {
@@ -427,6 +427,7 @@ export default class FilesTree extends View {
     });
   }
 
+  // The shortest names first, picked from every match (up to SCAN_MATCHES), not the first found.
   matches() {
     const words = this.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
     if (!words.length || !this.all) return [];
@@ -434,9 +435,9 @@ export default class FilesTree extends View {
     for (const path of this.all) {
       const name = nameOf(path).toLowerCase(), full = path.toLowerCase();
       if (words.every((w) => (w.includes("/") ? full : name).includes(w))) out.push(path);
-      if (out.length >= MATCHES) break;
+      if (out.length >= SCAN_MATCHES) break;
     }
-    return out.sort((a, b) => nameOf(a).length - nameOf(b).length || a.localeCompare(b));
+    return out.sort((a, b) => nameOf(a).length - nameOf(b).length || a.localeCompare(b)).slice(0, MATCHES);
   }
 
   // --- the right-click menu ----------------------------------------------------
