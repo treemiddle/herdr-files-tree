@@ -14,6 +14,7 @@ Herdr App's Files panel, with the file operations it leaves out. Right-click any
 - **Move**: drag a row onto a folder (or onto a file, for its folder). An existing name there is never overwritten.
 - **Find**: type in the box above the tree. Words match file names; a word with `/` matches the path. In a Git repository, ignored files are left out. Enter opens the first match, Esc clears.
 - Right-click the empty space under the tree for the root folder's menu.
+- **Edit**: a file opened from the tree can be edited in place. ⌘S (or the Save button) writes it, only if the file on disk still holds what was opened; if something else changed it meanwhile, nothing is overwritten and your edits stay. Leaving a file with unsaved edits warns once; leaving again drops them. Files on another machine and files over 400 KB stay read-only.
 - **Another machine**: a space on another machine is listed, changed and searched there (`exec` on that machine). Finder, default app and editors are left out.
 
 ## Install
@@ -35,6 +36,7 @@ Everything the shipped Files runs (`sh` to list a folder, `git rev-parse`, `git 
 - `trash` (macOS), else a move into `~/.Trash`, else `gio trash`, for Move to Trash
 - `git ls-files -co --exclude-standard` (else `find`, 12 folders deep, skipping `.git`, `node_modules`, `build`, `.gradle`, `.venv`, `dist`) once per folder while you type in the filter
 - `open -R`, `open`, `open -a <editor>`; at start, a check of which editors are in `/Applications`
+- `writeTextFile` when you save an edited file
 - `terminal.paste` into the chosen agent's terminal, after putting the path on the clipboard
 
 ## Limits

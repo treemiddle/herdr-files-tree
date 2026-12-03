@@ -4,7 +4,7 @@
 // any file. Another machine's folder works the same, run there, without Finder or editors.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, InputState, Input } from "gpui-base";
-import { spaces, panes, focused, agents, exec, readTextFile, watchFolder, theme, settings, window, run, openOverlay, notify } from "herdr";
+import { spaces, panes, focused, agents, exec, readTextFile, writeTextFile, watchFolder, theme, settings, window, run, openOverlay, notify } from "herdr";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
 const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
@@ -97,7 +97,7 @@ export default class FilesTree extends View {
     this.query = ""; this.all = null; // the filter, and every file under the root for it
     this.filter = InputState.new({ placeholder: "Find a file" });
     this.filter.on("change", (_e, cx) => { this.query = this.filter.value(); if (this.query && !this.all) this.loadAll(cx); cx.notify(); });
-    this.filter.on("submit", (_e, cx) => { const first = this.matches()[0]; if (first) this.show(first, cx); });
+    this.filter.on("submit", (_e, cx) => { const first = this.matches()[0]; if (first && this.leave()) this.show(first, cx); });
     this.editors = [];
     exec("sh", ["-c", 'for a; do [ -d "/Applications/$a.app" ] && echo "$a"; done; exit 0', "sh", ...EDITORS]).then((r) => {
       this.editors = r.code === 0 ? r.stdout.split("\n").filter(Boolean) : [];
@@ -270,6 +270,7 @@ export default class FilesTree extends View {
 
   show(path, cx) {
     this.code?.release(); this.code = null; this.file = path; this.fileError = null;
+    this.base = null; this.dirty = false; this.warned = null;
     if (!path || !cx) return;
     const context = this.context, root = this.root, on = this.on;
     cx.spawn(async cx => {
@@ -279,12 +280,45 @@ export default class FilesTree extends View {
         if (text === null) { this.fileError = "This file is no longer available"; return; }
         if (text.includes("\0")) { this.fileError = "Binary file · no text preview"; return; }
         const t = theme(), ext = path.includes(".") ? path.split(".").pop() : "txt";
-        this.code = EditorState.new({ language: LANG[ext] ?? ext, readonly: true,
-          value: text.length > 400000 ? text.slice(0, 400000) + "\n… (file truncated)" : text,
+        const editable = !on && text.length <= 400000;
+        const code = EditorState.new({ language: LANG[ext] ?? ext, readonly: !editable,
+          value: editable ? text : text.slice(0, 400000) + "\n… (file truncated)",
           syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6 } });
+        this.code = code;
+        if (editable) {
+          this.base = text;
+          code.on("change", (_e, cx) => {
+            const dirty = code.value() !== this.base;
+            if (this.code === code && dirty !== this.dirty) { this.dirty = dirty; this.warned = null; cx.notify(); }
+          });
+        }
       } catch { if (this.file === path && this.current(context)) this.fileError = "Cannot preview this file (binary, too large, or unreadable)"; }
       finally { cx.notify(); }
     });
+  }
+
+  // Writes the edited file only if it still holds what was opened (or last saved).
+  save(cx) {
+    const code = this.code, path = this.file, base = this.base, root = this.root;
+    if (!code || base === null || !this.dirty || this.saving) return;
+    const text = code.value();
+    this.saving = true;
+    cx.spawn(async cx => {
+      try {
+        await writeTextFile(`${root}/${path}`, text, base);
+        if (this.code === code) { this.base = text; this.dirty = code.value() !== text; this.warned = null; }
+      } catch (e) {
+        this.say(/changed outside/i.test(String(e)) ? `Not saved: ${nameOf(path)} changed on disk after you opened it. Your edits are still here` : `Not saved: ${String(e).replace(/^Error: /, "")}`);
+      } finally { this.saving = false; cx.notify(); }
+    });
+  }
+
+  // Leaving a file with unsaved edits asks once; doing it again drops them.
+  leave() {
+    if (!this.dirty || this.warned === this.file) return true;
+    this.warned = this.file;
+    this.say("Unsaved changes. ⌘S saves them; do that again to drop them");
+    return false;
   }
 
   // --- the filter ------------------------------------------------------------
@@ -474,7 +508,7 @@ export default class FilesTree extends View {
         this.drag = null; this.dropOn = null;
         if (drag?.moved) { this.dropped = Date.now(); if (to !== null) this.move(drag.path, to, cx); cx.notify(); }
       })
-      .on_click((_e, cx) => { if (Date.now() - (this.dropped ?? 0) < 300) return; entry.dir ? this.toggle(path, cx) : this.show(path, cx); })
+      .on_click((_e, cx) => { if (Date.now() - (this.dropped ?? 0) < 300) return; entry.dir ? this.toggle(path, cx) : this.leave() && this.show(path, cx); })
       .child(entry.dir ? svg(`mods/files-tree/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
       .child(svg(`mods/files-tree/${entry.dir ? "folder" : "file"}.svg`).size(14).flex_none().text_color(t.muted))
       .child(div().flex_1().min_w(0).truncate().child(entry.name))
@@ -500,7 +534,7 @@ export default class FilesTree extends View {
       const mark = this.marks[`${this.root}/${path}`], dir = parentOf(path);
       return h_flex().id(`match-${path}`).h(28).flex_none().px(8).gap(7).items_center().rounded(7).cursor_pointer().hover(s => s.bg(t.hover))
         .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.openMenu(path, false, cx); })
-        .on_click((_e, cx) => this.show(path, cx))
+        .on_click((_e, cx) => { if (this.leave()) this.show(path, cx); })
         .child(svg("mods/files-tree/file.svg").size(14).flex_none().text_color(t.muted))
         .child(div().flex_none().truncate().child(nameOf(path)))
         .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(dir))
@@ -515,10 +549,14 @@ export default class FilesTree extends View {
     const font = this.code ? settings() : null;
     const searching = Boolean(this.query.trim());
     return v_flex().id("files-tree").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
+      .on_key_down((e, cx) => { if (this.file && e.key === "s" && e.modifiers.platform && !e.modifiers.shift) { this.save(cx); cx.stop_propagation(); } })
       .child(h_flex().h(42).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
-        .when(Boolean(this.file), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => { this.show(null); cx.notify(); }).child("←")))
+        .when(Boolean(this.file), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => { if (this.leave()) this.show(null); cx.notify(); }).child("←")))
         .child(div().font_semibold().child("Files"))
-        .child(div().flex_1().min_w(0).truncate().text_right().text_size(12).text_color(t.dim).child(this.file ?? this.root?.split(/[\\/]/).pop() ?? "")))
+        .child(div().flex_1().min_w(0).truncate().text_right().text_size(12).text_color(t.dim).child(this.file ?? this.root?.split(/[\\/]/).pop() ?? ""))
+        .when(this.dirty, el => el.child(div().id("files-save").flex_none().px(8).h(24).rounded(6).items_center().flex().cursor_pointer()
+          .bg(t.accent).text_color(t.solid_foreground).text_size(12).hover((s) => s.opacity(0.88))
+          .on_click((_e, cx) => this.save(cx)).child(this.saving ? "Saving…" : "Save ⌘S"))))
       .when(!this.file, el => el
         .child(h_flex().id("files-tree-filter").flex_none().px(8).pt(8).pb(2).gap(6).items_center()
           .on_key_down((e, cx) => { if (e.key === "escape" && this.query) { this.filter.set_value(""); this.query = ""; cx.stop_propagation(); cx.notify(); } })
