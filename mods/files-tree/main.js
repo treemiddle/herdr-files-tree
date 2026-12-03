@@ -65,13 +65,46 @@ const EDITORS = ["Android Studio", "Visual Studio Code", "Cursor", "Zed", "Intel
 const parentOf = (path) => path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
 const nameOf = (path) => path.slice(path.lastIndexOf("/") + 1);
 
-async function directory(path, on) {
-  const script = 'n=0; for p in "$1"/* "$1"/.[!.]* "$1"/..?*; do [ -e "$p" ] || [ -L "$p" ] || continue; name=${p##*/}; [ "$name" = .git ] && continue; if [ -d "$p" ]; then kind=d; else kind=f; fi; printf "%s\\0%s\\0" "$kind" "$name"; n=$((n+1)); [ "$n" -gt 500 ] && break; done; test -d "$1"';
-  const r = await exec("sh", ["-c", script, "files", path], { on });
+// One folder's entries. A folder says whether it is a Gradle module (build.gradle[.kts]) and,
+// with `packages` (inside a source root), the single-folder chain under it ("example/shop"),
+// which the tree shows as one package row, as IntelliJ's Compact Middle Packages does.
+async function directory(path, on, packages) {
+  const script = 'r=$1; deep=$2; n=0; for p in "$r"/* "$r"/.[!.]* "$r"/..?*; do [ -e "$p" ] || [ -L "$p" ] || continue; name=${p##*/}; [ "$name" = .git ] && continue; mod=0; chain=; if [ -d "$p" ]; then kind=d; { [ -f "$p/build.gradle" ] || [ -f "$p/build.gradle.kts" ]; } && mod=1; if [ "$deep" = 1 ]; then q=$p; i=0; while [ $i -lt 30 ]; do c=; k=0; for x in "$q"/* "$q"/.[!.]* "$q"/..?*; do [ -e "$x" ] || [ -L "$x" ] || continue; [ "${x##*/}" = .DS_Store ] && continue; k=$((k+1)); c=$x; [ $k -gt 1 ] && break; done; if [ $k = 1 ] && [ -d "$c" ] && [ ! -L "$c" ]; then chain="$chain/${c##*/}"; q=$c; i=$((i+1)); else break; fi; done; fi; else kind=f; fi; printf "%s\\0%s\\0%s\\0%s\\0" "$kind" "$name" "$mod" "${chain#/}"; n=$((n+1)); [ "$n" -gt 500 ] && break; done; test -d "$r"';
+  const r = await exec("sh", ["-c", script, "files", path, packages ? "1" : "0"], { on });
   if (r.code !== 0) throw new Error(r.stderr || "Cannot list this folder");
   const fields = r.stdout.split("\0"), out = [];
-  for (let i = 0; i + 1 < fields.length; i += 2) out.push({ name: fields[i + 1], dir: fields[i] === "d" });
+  for (let i = 0; i + 3 < fields.length; i += 4) out.push({ name: fields[i + 1], dir: fields[i] === "d", module: fields[i + 2] === "1", chain: fields[i + 3] });
   return out;
+}
+
+// IntelliJ's Project view, by Gradle's standard layout: source roots (blue, green for tests),
+// resource roots, packages inside source roots, modules, and excluded build output.
+const SOURCE = /(?:^|\/)src\/([^/]+)\/(java|kotlin|res|resources|assets)(\/.*)?$/;
+const inSource = (path) => { const m = path.match(SOURCE); return Boolean(m) && (m[2] === "java" || m[2] === "kotlin"); };
+const EXCLUDED = new Set(["build", ".gradle", ".kotlin"]);
+function folderLook(path, entry, t) {
+  const m = path.match(SOURCE), test = Boolean(m) && /test/i.test(m[1]);
+  const code = Boolean(m) && (m[2] === "java" || m[2] === "kotlin");
+  if (m && !m[3]) return code ? { icon: "folder", color: test ? t.ansi2 : t.ansi4 } : { icon: "folder-resources", color: test ? t.ansi2 : t.ansi3 };
+  if (code) return { icon: "folder-package", color: t.muted };
+  if (!m && EXCLUDED.has(entry.name)) return { icon: "folder-excluded", color: t.blocked, dim: true };
+  if (entry.module) return { icon: "folder-module", color: t.ansi4, bold: true };
+  return { icon: "folder", color: t.muted };
+}
+const BADGES = {
+  kt: ["K", "ansi5"], java: ["J", "ansi1"], gradle: ["G", "ansi6"], xml: ["<>", "ansi3"], html: ["<>", "ansi1"],
+  py: ["Py", "ansi4"], yml: ["Y", "ansi1"], yaml: ["Y", "ansi1"], json: ["{}", "ansi3"], md: ["M", "ansi4"],
+  properties: ["P", "dim"], toml: ["T", "ansi6"], sh: ["$", "ansi2"], zsh: ["$", "ansi2"], bash: ["$", "ansi2"],
+  js: ["JS", "ansi3"], mjs: ["JS", "ansi3"], ts: ["TS", "ansi4"], tsx: ["TS", "ansi4"], swift: ["S", "ansi1"], css: ["#", "ansi4"],
+  png: ["I", "ansi5"], jpg: ["I", "ansi5"], jpeg: ["I", "ansi5"], webp: ["I", "ansi5"], gif: ["I", "ansi5"], svg: ["I", "ansi5"],
+};
+function fileIcon(name, t) {
+  const lower = name.toLowerCase();
+  const ext = lower.endsWith(".gradle.kts") ? "gradle" : lower.endsWith(".kts") ? "kt" : lower.includes(".") ? lower.slice(lower.lastIndexOf(".") + 1) : "";
+  const badge = BADGES[ext];
+  if (!badge) return svg("mods/files-tree/file.svg").size(14).flex_none().text_color(t.muted);
+  return h_flex().size(14).flex_none().rounded(3).bg(t[badge[1]]).items_center().justify_center()
+    .text_size(badge[0].length > 1 ? 7 : 9).font_bold().text_color(t.background).child(badge[0]);
 }
 
 // Every file under root, for the filter: Git's list (tracked and new, not ignored), else find.
@@ -156,7 +189,7 @@ export default class FilesTree extends View {
 
   async loadFolder(path, context) {
     const { on, cwd: root } = context;
-    const entries = await directory(path ? `${root}/${path}` : root, on);
+    const entries = await directory(path ? `${root}/${path}` : root, on, inSource(path));
     if (!this.current(context) || (path && !this.folders.has(path))) return;
     const used = [...this.entries.entries()].filter(([p]) => p !== path).reduce((n, [, e]) => n + e.length, 0);
     this.entries.set(path, entries.slice(0, Math.max(0, Math.min(PER_FOLDER, TOTAL - used))).sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name)));
@@ -533,7 +566,7 @@ export default class FilesTree extends View {
   row(t, path, entry, depth, open) {
     const mark = this.marks[`${this.root}/${path}`];
     if (this.edit?.mode === "rename" && this.edit.path === path) return this.editRow(t, depth);
-    const isDrop = this.dropOn === path;
+    const isDrop = this.dropOn === path, look = entry.dir ? folderLook(path, entry, t) : null;
     return h_flex().id(`file-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(7).cursor_pointer()
       .hover(s => s.bg(t.hover))
       .when(isDrop, el => el.bg(t.hover).border_1().border_color(t.accent))
@@ -557,8 +590,9 @@ export default class FilesTree extends View {
       })
       .on_click((_e, cx) => { if (Date.now() - (this.dropped ?? 0) < 300) return; entry.dir ? this.toggle(path, cx) : this.leave() && this.show(path, cx); })
       .child(entry.dir ? svg(`mods/files-tree/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
-      .child(svg(`mods/files-tree/${entry.dir ? "folder" : "file"}.svg`).size(14).flex_none().text_color(t.muted))
-      .child(div().flex_1().min_w(0).truncate().child(entry.name))
+      .child(look ? svg(`mods/files-tree/${look.icon}.svg`).size(14).flex_none().text_color(look.color) : fileIcon(entry.name, t))
+      .child(div().flex_1().min_w(0).truncate().when(Boolean(look?.bold), el => el.font_semibold()).when(Boolean(look?.dim), el => el.text_color(t.dim))
+        .child(entry.chain ? [entry.name, ...entry.chain.split("/")].join(".") : entry.name))
       .when(Boolean(mark), el => el.child(div().text_size(11).text_color(mark === "A" ? t.ansi2 : mark === "D" || mark === "U" ? t.ansi1 : t.blocked).child(mark)));
   }
 
@@ -567,7 +601,8 @@ export default class FilesTree extends View {
     if (this.edit && this.edit.mode !== "rename" && this.edit.path === prefix) out.push(this.editRow(t, depth));
     for (const entry of this.entries.get(prefix) ?? []) {
       if (out.length >= TOTAL) break;
-      const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path);
+      const base = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const path = entry.chain ? `${base}/${entry.chain}` : base, open = this.folders.has(path);
       out.push(this.row(t, path, entry, depth, open));
       if (entry.dir && open) this.rows(path, depth + 1, out, t);
     }
@@ -582,7 +617,7 @@ export default class FilesTree extends View {
       return h_flex().id(`match-${path}`).h(28).flex_none().px(8).gap(7).items_center().rounded(7).cursor_pointer().hover(s => s.bg(t.hover))
         .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.openMenu(path, false, cx); })
         .on_click((_e, cx) => { if (this.leave()) this.show(path, cx); })
-        .child(svg("mods/files-tree/file.svg").size(14).flex_none().text_color(t.muted))
+        .child(fileIcon(nameOf(path), t))
         .child(div().flex_none().truncate().child(nameOf(path)))
         .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(dir))
         .when(Boolean(mark), el => el.child(div().text_size(11).text_color(mark === "A" ? t.ansi2 : mark === "D" || mark === "U" ? t.ansi1 : t.blocked).child(mark)));
