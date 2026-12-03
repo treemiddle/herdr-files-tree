@@ -7,6 +7,8 @@ Herdr App's Files panel, with the file operations it leaves out. Right-click any
 | Copy relative path / Copy full path | To the clipboard, for a prompt |
 | New file… / New folder… | A name field in the tree, in that folder |
 | Rename… | The row's name becomes editable (the extension isn't selected) |
+| Duplicate | A copy next to it, named like Finder does: `name copy.ext`, then `name copy 2.ext` |
+| Copy file / Copy folder, then Paste "*name*" here | Copies it into the folder you paste on (a file row pastes into its folder), under a free name the same way. Works across Files panels on the same machine |
 | Move to Trash | Asks first; put it back from the Trash |
 | Show in Finder / Open in default app / Open in *editor* | This computer only. Editors found in `/Applications`: Android Studio, VS Code, Cursor, Zed, IntelliJ IDEA, WebStorm, Sublime Text |
 | Give path to *agent* | Types the path into an agent's prompt in this space, without sending, for you to say what to do with it |
@@ -14,7 +16,7 @@ Herdr App's Files panel, with the file operations it leaves out. Right-click any
 - **Move**: drag a row onto a folder (or onto a file, for its folder). An existing name there is never overwritten.
 - **Find**: type in the box above the tree. Words match file names; a word with `/` matches the path. In a Git repository, ignored files are left out. Enter opens the first match, Esc clears.
 - Right-click the empty space under the tree for the root folder's menu.
-- **Edit**: a file opened from the tree can be edited in place. ⌘S (or the Save button) writes it, only if the file on disk still holds what was opened; if something else changed it meanwhile, nothing is overwritten and your edits stay. Leaving a file with unsaved edits warns once; leaving again drops them. Files on another machine and files over 400 KB stay read-only.
+- **Edit**: a file opened from the tree can be edited in place. ⌘S (or the Save button) writes it, only if the file on disk still holds what was opened; if something else changed it meanwhile, nothing is overwritten and your edits stay. Leaving a file with unsaved edits warns once; leaving again drops them. Switching spaces keeps them: coming back brings them back. When the file changes on disk (an agent edited it), the view follows at once if you haven't edited it; if you have, a *Changed on disk · Reload* button offers the disk version. Files on another machine and files over 400 KB stay read-only.
 - **Another machine**: a space on another machine is listed, changed and searched there (`exec` on that machine). Finder, default app and editors are left out.
 
 ## Install
@@ -32,7 +34,7 @@ Reinstalling a layout (herdr-spaces-tree's `install.sh`, say) can put the shippe
 
 Everything the shipped Files runs (`sh` to list a folder, `git rev-parse`, `git status --porcelain=v1`, `watchFolder`), plus, only when you ask:
 
-- `sh -c` with `mv`, `mkdir -p`, `: >` for rename, move, new file and new folder, refusing an existing name
+- `sh -c` with `mv`, `mkdir -p`, `: >` for rename, move, new file and new folder, refusing an existing name, and `cp -R` for Duplicate and Paste
 - `trash` (macOS), else a move into `~/.Trash`, else `gio trash`, for Move to Trash
 - `git ls-files -co --exclude-standard` (else `find`, 12 folders deep, skipping `.git`, `node_modules`, `build`, `.gradle`, `.venv`, `dist`) once per folder while you type in the filter
 - `open -R`, `open`, `open -a <editor>`; at start, a check of which editors are in `/Applications`

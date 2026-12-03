@@ -85,6 +85,8 @@ const OPS = {
   move: '[ -e "$2" ] && exit 3; mv -- "$1" "$2"',
   file: '[ -e "$1" ] && exit 3; mkdir -p -- "$(dirname -- "$1")" && : > "$1"',
   folder: '[ -e "$1" ] && exit 3; mkdir -p -- "$1"',
+  // Copies $1 into folder $2 under its own name, or "name copy.ext", "name copy 2.ext", … if taken.
+  copy: 'src=$1; name=${src##*/}; case "$name" in ?*.*) base=${name%.*}; ext=.${name##*.};; *) base=$name; ext=;; esac; t="$2/$name"; n=1; while [ -e "$t" ]; do [ $n = 1 ] && t="$2/$base copy$ext" || t="$2/$base copy $n$ext"; n=$((n+1)); done; cp -R -- "$src" "$t" && printf %s "$t"',
   trash: 'if command -v trash >/dev/null 2>&1; then trash "$1"; elif [ -d "$HOME/.Trash" ]; then n=$(basename -- "$1"); d="$HOME/.Trash/$n"; [ -e "$d" ] && d="$HOME/.Trash/$n $(date +%H.%M.%S)"; mv -- "$1" "$d"; elif command -v gio >/dev/null 2>&1; then gio trash -- "$1"; else echo "No Trash here" >&2; exit 4; fi',
 };
 
@@ -138,6 +140,7 @@ export default class FilesTree extends View {
           if (paths.length && context.watch === watch && this.current(context)) {
             context.dirtyAt = Date.now() + 1;
             this.all = null;
+            this.checkFile(cx);
             this.refreshIfDue(cx);
           }
         }
@@ -165,14 +168,15 @@ export default class FilesTree extends View {
     const visiting = next !== this.context?.key;
     if (visiting) {
       if (this.context) {
-        this.saved.set(this.context.key, { folders: this.folders, file: this.file });
+        const draft = this.dirty ? { text: this.code.value(), base: this.base } : null;
+        this.saved.set(this.context.key, { folders: this.folders, file: this.file, draft });
         this.context.watch?.pending?.cancel();
       }
       const saved = this.saved.get(next);
       this.context = { key: next, cwd, on, dirtyAt: 0 }; this.root = cwd; this.on = on; this.entries = new Map(); this.folders = new Set(saved?.folders);
       this.pending = new Set(); this.marks = {}; this.show(null); this.error = null; this.limited = false;
       this.loading = false; this.all = null; this.cancelEdit();
-      if (saved?.file) this.show(saved.file, cx);
+      if (saved?.file) this.show(saved.file, cx, saved.draft);
     }
     const context = this.context;
     const now = Date.now();
@@ -226,6 +230,7 @@ export default class FilesTree extends View {
         if (!this.current(context)) return;
         if (context.dirtyAt <= covered) context.dirtyAt = 0;
         this.marks = marks; this.error = null;
+        this.checkFile(cx);
       } catch (e) { if (this.current(context)) this.error = String(e); }
       finally {
         if (this.context === context) this.loading = false;
@@ -268,9 +273,10 @@ export default class FilesTree extends View {
     }
   }
 
-  show(path, cx) {
+  // Opens a file; `draft` ({ text, base }) brings back unsaved edits kept while in another space.
+  show(path, cx, draft) {
     this.code?.release(); this.code = null; this.file = path; this.fileError = null;
-    this.base = null; this.dirty = false; this.warned = null;
+    this.base = null; this.dirty = false; this.warned = null; this.stale = null;
     if (!path || !cx) return;
     const context = this.context, root = this.root, on = this.on;
     cx.spawn(async cx => {
@@ -282,11 +288,13 @@ export default class FilesTree extends View {
         const t = theme(), ext = path.includes(".") ? path.split(".").pop() : "txt";
         const editable = !on && text.length <= 400000;
         const code = EditorState.new({ language: LANG[ext] ?? ext, readonly: !editable,
-          value: editable ? text : text.slice(0, 400000) + "\n… (file truncated)",
+          value: !editable ? text.slice(0, 400000) + "\n… (file truncated)" : draft ? draft.text : text,
           syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6 } });
         this.code = code;
         if (editable) {
-          this.base = text;
+          this.base = draft ? draft.base : text;
+          this.dirty = Boolean(draft) && draft.text !== draft.base;
+          if (draft && text !== draft.base) this.stale = text;
           code.on("change", (_e, cx) => {
             const dirty = code.value() !== this.base;
             if (this.code === code && dirty !== this.dirty) { this.dirty = dirty; this.warned = null; cx.notify(); }
@@ -295,6 +303,37 @@ export default class FilesTree extends View {
       } catch { if (this.file === path && this.current(context)) this.fileError = "Cannot preview this file (binary, too large, or unreadable)"; }
       finally { cx.notify(); }
     });
+  }
+
+  // Follows changes made on disk to the open file: taken in when there are no edits here,
+  // offered with Reload when there are.
+  checkFile(cx) {
+    const code = this.code, path = this.file;
+    if (!code || this.base === null || this.saving || this.checking) return;
+    this.checking = true;
+    cx.spawn(async cx => {
+      try {
+        const text = await readTextFile(`${this.root}/${path}`);
+        if (this.code !== code || text === null || this.saving) return;
+        const stale = text === this.base ? null : text;
+        if (stale === this.stale) return;
+        this.stale = stale;
+        if (stale !== null && !this.dirty) this.reloadFile();
+        cx.notify();
+      } catch {}
+      finally { this.checking = false; }
+    });
+  }
+
+  // Replaces the editor's text with what is on disk (this.stale), keeping the cursor where it fits.
+  reloadFile() {
+    const code = this.code, text = this.stale ?? this.base;
+    if (!code || text === null) return;
+    const at = code.selected_range();
+    this.base = text; this.stale = null; this.dirty = false; this.warned = null;
+    code.set_value(text);
+    const n = Math.min(at.start, text.length);
+    try { code.set_selected_range({ start: n, end: n }); } catch {}
   }
 
   // Writes the edited file only if it still holds what was opened (or last saved).
@@ -306,7 +345,7 @@ export default class FilesTree extends View {
     cx.spawn(async cx => {
       try {
         await writeTextFile(`${root}/${path}`, text, base);
-        if (this.code === code) { this.base = text; this.dirty = code.value() !== text; this.warned = null; }
+        if (this.code === code) { this.base = text; this.dirty = code.value() !== text; this.warned = null; this.stale = null; }
       } catch (e) {
         this.say(/changed outside/i.test(String(e)) ? `Not saved: ${nameOf(path)} changed on disk after you opened it. Your edits are still here` : `Not saved: ${String(e).replace(/^Error: /, "")}`);
       } finally { this.saving = false; cx.notify(); }
@@ -358,8 +397,11 @@ export default class FilesTree extends View {
       { separator: true },
       { label: "New file…", run: (cx) => this.startEdit("file", folder, cx) },
       { label: "New folder…", run: (cx) => this.startEdit("folder", folder, cx) },
+      ...(menus.clip && menus.clip.on === this.on ? [{ label: `Paste "${menus.clip.name}" here`, run: (cx) => this.copyInto(menus.clip.full, folder, cx) }] : []),
       ...(path ? [
         { label: "Rename…", run: (cx) => this.startEdit("rename", path, cx) },
+        { label: "Duplicate", run: (cx) => this.copyInto(full, parentOf(path), cx) },
+        { label: dir ? "Copy folder" : "Copy file", run: () => { menus.clip = { full, name, on: this.on }; } },
         { label: "Move to Trash", danger: true, confirm: `Move "${name}" to the Trash?`, run: (cx) => this.trash(path, cx) },
       ] : []),
       ...(local ? [
@@ -437,6 +479,11 @@ export default class FilesTree extends View {
     this.folders = new Set([...this.folders].map(swap));
     for (const k of [...this.entries.keys()]) if (k === from || k.startsWith(from + "/")) this.entries.delete(k);
     if (this.file) this.file = swap(this.file);
+  }
+
+  // Copies a file or folder (a full path) into a folder of this tree, under a free name.
+  copyInto(full, folder, cx) {
+    this.op("copy", [full, folder ? `${this.root}/${folder}` : this.root], cx, (cx) => { if (folder) this.openFolder(folder, cx); });
   }
 
   trash(path, cx) {
@@ -554,6 +601,9 @@ export default class FilesTree extends View {
         .when(Boolean(this.file), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => { if (this.leave()) this.show(null); cx.notify(); }).child("←")))
         .child(div().font_semibold().child("Files"))
         .child(div().flex_1().min_w(0).truncate().text_right().text_size(12).text_color(t.dim).child(this.file ?? this.root?.split(/[\\/]/).pop() ?? ""))
+        .when(this.stale !== null && this.stale !== undefined, el => el.child(div().id("files-reload").flex_none().px(8).h(24).rounded(6).items_center().flex().cursor_pointer()
+          .border_1().border_color(t.blocked).text_color(t.blocked).text_size(12).hover((s) => s.bg(t.hover))
+          .on_click((_e, cx) => { this.reloadFile(); cx.notify(); }).child("Changed on disk · Reload")))
         .when(this.dirty, el => el.child(div().id("files-save").flex_none().px(8).h(24).rounded(6).items_center().flex().cursor_pointer()
           .bg(t.accent).text_color(t.solid_foreground).text_size(12).hover((s) => s.opacity(0.88))
           .on_click((_e, cx) => this.save(cx)).child(this.saving ? "Saving…" : "Save ⌘S"))))
