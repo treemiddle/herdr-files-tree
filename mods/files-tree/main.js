@@ -3,7 +3,7 @@
 // hand the path to an agent), drag a row onto a folder to move it, and a filter that finds
 // any file. Another machine's folder works the same, run there, without Finder or editors.
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, Editor, EditorState, InputState, Input, ScrollHandle } from "gpui-base";
+import { v_flex, h_flex, Editor, EditorState, InputState, Input, ScrollHandle, TextView } from "gpui-base";
 import { spaces, panes, focused, agents, exec, readTextFile, writeTextFile, watchFolder, theme, settings, window, run, openOverlay, notify } from "herdr";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
@@ -75,6 +75,8 @@ const PER_FOLDER = 500, TOTAL = 5000, MATCHES = 200, SCAN_MATCHES = 5000, SEARCH
 const EDITORS = ["Android Studio", "Visual Studio Code", "Cursor", "Zed", "IntelliJ IDEA", "IntelliJ IDEA CE", "WebStorm", "Sublime Text"];
 const parentOf = (path) => path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
 const nameOf = (path) => path.slice(path.lastIndexOf("/") + 1);
+// Files that read better rendered: Markdown as a document, HTML as a page (Herdr's view has no CSS).
+const docKind = (path) => /\.(md|markdown)$/i.test(path ?? "") ? "md" : /\.html?$/i.test(path ?? "") ? "html" : null;
 // `to` (absolute) relative to the folder `from`, with ../ when it lies outside.
 function relativeTo(from, to) {
   const a = from.split("/").filter(Boolean), b = to.split("/").filter(Boolean);
@@ -339,7 +341,7 @@ export default class FilesTree extends View {
   // Opens a file; `draft` ({ text, base }) brings back unsaved edits kept while in another space.
   show(path, cx, draft, at) {
     this.code?.release(); this.code = null; this.file = path; this.fileError = null;
-    this.base = null; this.dirty = false; this.warned = null; this.stale = null;
+    this.base = null; this.dirty = false; this.warned = null; this.stale = null; this.preview = false;
     this.pendingDraft = draft ?? null; // kept until the editor holds it, so leaving again doesn't drop it
     if (!path || !cx) return;
     const context = this.context, root = this.root, on = this.on;
@@ -705,11 +707,21 @@ export default class FilesTree extends View {
     const font = this.code ? settings() : null;
     const searching = Boolean(this.query.trim());
     return v_flex().id("files-tree").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
-      .on_key_down((e, cx) => { if (this.file && e.key === "s" && e.modifiers.platform && !e.modifiers.shift) { this.save(cx); cx.stop_propagation(); } })
+      .on_key_down((e, cx) => {
+        if (this.file && e.key === "s" && e.modifiers.platform && !e.modifiers.shift) { this.save(cx); cx.stop_propagation(); }
+        else if (this.preview && e.key === "escape") { this.preview = false; cx.stop_propagation(); cx.notify(); }
+      })
       .child(h_flex().h(42).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
-        .when(Boolean(this.file), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => { const back = this.file; if (this.leave()) { this.show(null); this.reveal(back); } cx.notify(); }).child("←")))
+        .when(Boolean(this.file), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => { if (this.preview) { this.preview = false; cx.notify(); return; } const back = this.file; if (this.leave()) { this.show(null); this.reveal(back); } cx.notify(); }).child("←")))
         .child(div().font_semibold().child("Files"))
         .child(div().flex_1().min_w(0).truncate().text_right().text_size(12).text_color(t.dim).child(this.file ?? this.root?.split(/[\\/]/).pop() ?? ""))
+        .when(Boolean(this.code) && Boolean(docKind(this.file)), el => el
+          .when(docKind(this.file) === "html" && this.mac && !this.on, el => el.child(div().id("files-browser").flex_none().px(8).h(24).rounded(6).items_center().flex().cursor_pointer()
+            .border_1().border_color(t.border).text_size(12).hover((s) => s.bg(t.hover))
+            .on_click(() => { exec("open", [`${this.root}/${this.file}`]).catch(() => {}); }).child("Browser")))
+          .child(div().id("files-preview").flex_none().px(8).h(24).rounded(6).items_center().flex().cursor_pointer()
+            .border_1().border_color(this.preview ? t.accent : t.border).text_color(this.preview ? t.accent : t.foreground).text_size(12).hover((s) => s.bg(t.hover))
+            .on_click((_e, cx) => { this.preview = !this.preview; cx.notify(); }).child(this.preview ? "Source" : "Preview")))
         .when(this.stale !== null && this.stale !== undefined, el => el.child(div().id("files-reload").flex_none().px(8).h(24).rounded(6).items_center().flex().cursor_pointer()
           .border_1().border_color(t.blocked).text_color(t.blocked).text_size(12).hover((s) => s.bg(t.hover))
           .on_click((_e, cx) => { this.reloadFile(); cx.notify(); }).child("Changed on disk · Reload")))
@@ -726,7 +738,10 @@ export default class FilesTree extends View {
           .children(searching ? this.matchRows(t) : this.rows("", 0, [], t))
           .when(!searching && (Boolean(this.error) || !this.entries.get("")?.length), el => el.child(div().p(8).text_size(12).text_color(t.dim).child(this.error || (this.loading ? "Loading files…" : this.root ? "No files" : "No folder"))))
           .when(!searching && this.limited, el => el.child(div().p(8).text_size(11).text_color(t.dim).child("File list limited to 500 entries per folder and 5,000 total")))))
-      .when(Boolean(this.file), el => el.child(this.code
+      .when(Boolean(this.file), el => el.child(this.code && this.preview
+        ? div().id(`files-doc-${this.file}`).flex_1().min_h(0).overflow_y_scrollbar().px(18).py(14).text_size(14)
+            .child((docKind(this.file) === "md" ? TextView.markdown(`files-md-${this.file}`, this.code.value()) : TextView.html(`files-html-${this.file}`, this.code.value())).selectable(true))
+        : this.code
         ? Editor.new(this.code).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0)
         : div().p(12).text_color(t.dim).child(this.fileError || "Loading file…")));
   }
